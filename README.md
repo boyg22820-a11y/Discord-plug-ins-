@@ -1,14 +1,14 @@
-# BetterMediaPicker · Quick Media 0.3.0
+# BetterMediaPicker · Quick Media 0.4.0
 
 An experimental Kettu collection for quickly attaching photos and videos that you add. It does not automatically enumerate your whole phone gallery. Files remain local until you explicitly attach them to a message or export a backup. **The plugin never presses Send.**
 
 ## Update and open
 
-Update/reload the existing plugin, enable it and check **0.3.0** in its settings. The same install URL is used:
+Update/reload the existing plugin, enable it and check **0.4.0** in its settings. The same install URL is used:
 
 `https://boyg22820-a11y.github.io/Discord-plug-ins-/BetterMediaPicker/`
 
-- In a channel-message composer, **+** opens Quick Media **when the media-menu interface is found and its draft/channel arguments match**. The option is configurable. Other command/modal attachment menus retain their normal behavior.
+- In a channel-message composer, **+** can open Quick Media or launch the Android photo picker directly, according to the configurable **Chat shortcuts** setting. In Android picker mode, selected items are added to the Discord composer immediately. If Google Photos is enabled as Android's cloud media provider, its backed-up library appears in that picker. The shortcut requires the media-menu interface and matching draft/channel arguments; other command/modal attachment menus retain their normal behavior.
 - **Discord menu** opens the captured original menu, or arms a one-time bypass and asks you to press + again.
 - **+ → Files / Attach File** is the existing fallback shortcut.
 - **/quickphotos** and the plugin settings button also open the collection.
@@ -70,7 +70,7 @@ Editable code is split into `src/core.mjs` (collection model/hash), `src/platfor
 
 The local tests use mocks and cover migration, hashing against Node's SHA-256, duplicate handling, bulk Undo, batch limits/order, per-chat state, guarded + interception, upload/server-confirmation correlation, native file failures, backup round-trips including large raw-media parts, corruption rejection, repair, React hook stability, lifecycle cleanup and the emitted loader.
 
-**Not device-tested:** this release's UI, + button integration, actual upload-event shape, native hashing/file access, Android file sharing and external video playback. Passing mocks confirms implementation behavior under those contracts; it does not establish compatibility with every Kettu/Discord build. Existing report: Kettu v1.4.3, Discord 351.11, React Native 0.86.0.
+**Not device-tested:** this release's UI, + button integration (including direct Android photo-picker launch), actual upload-event shape, native hashing/file access, Android file sharing and external video playback. Passing mocks confirms implementation behavior under those contracts; it does not establish compatibility with every Kettu/Discord build. Existing report: Kettu v1.4.3, Discord 351.11, React Native 0.86.0.
 
 ## Hosting and source references
 
