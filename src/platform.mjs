@@ -152,13 +152,34 @@ export function createPlatform(vendetta, model) {
     for(const [name,count] of Object.entries(expected)){if(message.attachments.filter(a=>a.filename===name||a.filename==='SPOILER_'+name).length<count)return;}
     model.recordSent(pending.channelId,pending.ids,message.id,Date.parse(message.timestamp)||Date.now());pendingNonces.delete(String(message.nonce));
   }
+  async function pickAndAttach(channelId) {
+    if(busy)throw Error('Another media operation is running.');
+    if(!active||!vendetta.plugin.storage.enabled)throw Error('Enable the plugin first.');
+    if(!channelId||currentChannel()!==channelId)throw Error('Open the chat where you want to attach media.');
+    busy=true;const token=epoch;
+    try {
+      const response=await pickMedia();
+      if(response.didCancel||!active||token!==epoch)return {cancelled:true,attached:0};
+      if(response.errorCode||!Array.isArray(response.assets))throw Error('Android did not return usable media.');
+      if(currentChannel()!==channelId)throw Error('The active chat changed. Open the picker again from the intended chat.');
+      const ids=[];
+      for(const [index,asset] of response.assets.slice(0,100).entries()){
+        const item=normalizeAsset(asset,index);if(!item)continue;
+        const result=model.add(item,{});if(result?.item?.id)ids.push(result.item.id);
+      }
+      if(!ids.length)throw Error('No usable media was selected.');
+      busy=false;
+      await attach(ids,channelId);
+      return {cancelled:false,attached:ids.length};
+    } finally {if(token===epoch)busy=false;}
+  }
   function installIntegrations() {
     if(!caps.plus){const api=moduleFor('showMediaKeyboardActionSheet');const draft=find('DraftType')?.DraftType;const chatDraft=draft?.ChannelMessage??0;
       if(api){try{cleanups.push(vendetta.patcher.instead('showMediaKeyboardActionSheet',api,(args,original)=>{
         const options=args[0],channelId=options?.channel?.id;
         if(options&&channelId===currentChannel()&&options.draftType===chatDraft){menus.set(channelId,()=>original(...args));if(menus.size>20)menus.delete(menus.keys().next().value);
           if(menuBypass){menuBypass=false;return original(...args);}
-          if(active&&vendetta.plugin.storage.enabled&&model.preferences().plus&&canOpen()){try{open(channelId);return;}catch(_){}}
+          if(active&&vendetta.plugin.storage.enabled&&model.preferences().plus){try{if(model.preferences().plusTarget==='google-photos'){pickAndAttach(channelId).catch(error=>safe(()=>vendetta.ui.toasts.showToast(error.message||'Photo picker failed.')));return;}if(canOpen()){open(channelId);return;}}catch(_){}}
         }return original(...args);
       }));caps.plus=true;}catch(_){}}
     }
@@ -239,7 +260,7 @@ export function createPlatform(vendetta, model) {
   }
   function stop(){active=false;epoch++;busy=false;clearInterval(retryTimer);retryTimer=null;for(const cancel of pendingPicks)cancel();pendingPicks.clear();closeUI();while(cleanups.length)safe(cleanups.pop());pendingItems.clear();pendingNonces.clear();menus.clear();Object.keys(caps).forEach(k=>caps[k]=false);}
   function capabilities(){const fm=files();caps.documents=!!fm;caps.share=typeof native('NativeShareManagerModule','RTNShareManager','DCDShareManager')?.share==='function';return {...caps};}
-  return {start,stop,currentChannel,attach,importMedia,repair,checkFiles,auditHashes,emptyTrash,exportBackup,restorePart,restoreDocuments,shareFile,discard,capabilities,
+  return {start,stop,currentChannel,attach,importMedia,pickAndAttach,repair,checkFiles,auditHashes,emptyTrash,exportBackup,restorePart,restoreDocuments,shareFile,discard,capabilities,
     lastBackup:()=>{const list=vendetta.plugin.storage.preparedBackups;return Array.isArray(list)?list[list.length-1]||null:null;},
     removeBackup:async archive=>{let cleared=0,failed=0;for(const p of archive.parts){if(p.raw||await discard(p.path))cleared++;else failed++;}if(!failed)vendetta.plugin.storage.preparedBackups=(vendetta.plugin.storage.preparedBackups||[]).filter(a=>a.archiveId!==archive.archiveId);return {cleared,failed};},
     setUI:(fn,can,close)=>{open=fn;canOpen=can;closeUI=close;},active:()=>active,installIntegrations,
