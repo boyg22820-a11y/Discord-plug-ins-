@@ -1,5 +1,5 @@
 // Collection model. No Discord, network, native UI, or filesystem dependencies.
-export const RELEASE = '0.3.0';
+export const RELEASE = '0.4.0';
 export const LIMITS = { items: 2000, batch: 10, groups: 200, chats: 500, undo: 20, readBytes: 20 * 1024 * 1024 };
 export const clone = value => JSON.parse(JSON.stringify(value));
 export const text = (value, max=100) => typeof value === 'string' ? value.trim().slice(0,max) : '';
@@ -28,7 +28,7 @@ export function createModel(storage, {now=Date.now, makeId=()=>Date.now().toStri
   function init() {
     const old=storage.quickPhotos;
     const input=storage.collectionV3;
-    db={schema:3,items:[],folders:[],batches:[],chats:{},sent:{},restores:{},trash:[],prefs:{columns:[3,4,5,6].includes(storage.columns)?storage.columns:4,instant:storage.instant!==false,plus:true}};
+    db={schema:3,items:[],folders:[],batches:[],chats:{},sent:{},restores:{},trash:[],prefs:{columns:[3,4,5,6].includes(storage.columns)?storage.columns:4,instant:storage.instant!==false,plus:true,plusTarget:'quick'}};
     if(input && input.schema===3) {
       db.items=(Array.isArray(input.items)?input.items:[]).slice(0,LIMITS.items).map(normalizeItem).filter(Boolean);
       db.folders=(Array.isArray(input.folders)?input.folders:[]).filter(g=>safeId(g.id)&&text(g.name)).slice(0,LIMITS.groups).map(g=>({id:g.id,name:text(g.name),pinned:!!g.pinned}));
@@ -43,7 +43,7 @@ export function createModel(storage, {now=Date.now, makeId=()=>Date.now().toStri
       // Keep the old metadata untouched as a migration recovery point.
       db.prefs.plus=true;
     }
-    db.prefs.columns=[3,4,5,6].includes(db.prefs.columns)?db.prefs.columns:4;
+    db.prefs.columns=[3,4,5,6].includes(db.prefs.columns)?db.prefs.columns:4;db.prefs.plusTarget=['quick','google-photos'].includes(db.prefs.plusTarget)?db.prefs.plusTarget:'quick';
     db.prefs.instant=db.prefs.instant!==false;db.prefs.plus=db.prefs.plus!==false;
     persist();
   }
@@ -129,7 +129,7 @@ export function createModel(storage, {now=Date.now, makeId=()=>Date.now().toStri
     for(const g of (input.batches||[]).slice(0,LIMITS.groups)){if(!safeId(g.id)||!text(g.name))continue;const ids=[...new Set((g.ids||[]).map(id=>map[id]).filter(Boolean))].slice(0,LIMITS.batch);let existing=db.batches.find(x=>x.id===g.id&&x.name===g.name);if(!existing){existing={id:db.batches.some(x=>x.id===g.id)?makeId():g.id,name:text(g.name),ids,pinned:!!g.pinned};db.batches.push(existing);}batches[g.id]=existing.id;}
     for(const [chat,v] of Object.entries(input.chats||{}).slice(-LIMITS.chats)){if(!/^\d{1,25}$/.test(chat)||db.chats[chat])continue;db.chats[chat]={...cleanView(v),folder:folders[v.folder]||'',batch:batches[v.batch]||'',lastBatch:batches[v.lastBatch]||'',anchor:map[v.anchor]||'',touched:now()};}
     for(const [chat,records] of Object.entries(input.sent||{}).slice(-LIMITS.chats)){if(!/^\d{1,25}$/.test(chat))continue;db.sent[chat]||={};for(const [key,v] of Object.entries(cleanSent(records))){const mapped=map[key]||key;if(!db.sent[chat][mapped]||v.at>db.sent[chat][mapped].at)db.sent[chat][mapped]=v;}}
-    if(input.prefs){db.prefs.columns=[3,4,5,6].includes(input.prefs.columns)?input.prefs.columns:db.prefs.columns;db.prefs.instant=input.prefs.instant!==false;db.prefs.plus=input.prefs.plus!==false;}
+    if(input.prefs){db.prefs.columns=[3,4,5,6].includes(input.prefs.columns)?input.prefs.columns:db.prefs.columns;db.prefs.instant=input.prefs.instant!==false;db.prefs.plus=input.prefs.plus!==false;db.prefs.plusTarget=['quick','google-photos'].includes(input.prefs.plusTarget)?input.prefs.plusTarget:'quick';}
     session={map,parts:[],total,external:(Array.isArray(input.externalAssets)?input.externalAssets:[]).filter(a=>safeId(a.id)&&validHash(a.hash)&&Number.isInteger(a.part)&&a.part>0&&a.part<=input.items.length).map(a=>({id:map[a.id],hash:a.hash,part:a.part})).filter(a=>a.id)};db.restores[archiveId]=session;const keys=Object.keys(db.restores);if(keys.length>10)delete db.restores[keys[0]];undo=[];persist();return clone(session);
   }
   function completeRelink(id,hash) {for(const session of Object.values(db.restores)){for(const asset of session.external||[]){if(asset.id===id&&asset.hash===hash&&!session.parts.includes(asset.part))session.parts.push(asset.part);}}persist();}
