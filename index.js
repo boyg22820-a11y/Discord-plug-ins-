@@ -1,7 +1,7 @@
 (() => {
 "use strict";
 // Collection model. No Discord, network, native UI, or filesystem dependencies.
-const RELEASE = '0.3.0';
+const RELEASE = '0.4.0';
 const LIMITS = { items: 2000, batch: 10, groups: 200, chats: 500, undo: 20, readBytes: 20 * 1024 * 1024 };
 const clone = value => JSON.parse(JSON.stringify(value));
 const text = (value, max=100) => typeof value === 'string' ? value.trim().slice(0,max) : '';
@@ -30,7 +30,7 @@ function createModel(storage, {now=Date.now, makeId=()=>Date.now().toString(36)+
   function init() {
     const old=storage.quickPhotos;
     const input=storage.collectionV3;
-    db={schema:3,items:[],folders:[],batches:[],chats:{},sent:{},restores:{},trash:[],prefs:{columns:[3,4,5,6].includes(storage.columns)?storage.columns:4,instant:storage.instant!==false,plus:true}};
+    db={schema:3,items:[],folders:[],batches:[],chats:{},sent:{},restores:{},trash:[],prefs:{columns:[3,4,5,6].includes(storage.columns)?storage.columns:4,instant:storage.instant!==false,plus:true,plusTarget:'quick'}};
     if(input && input.schema===3) {
       db.items=(Array.isArray(input.items)?input.items:[]).slice(0,LIMITS.items).map(normalizeItem).filter(Boolean);
       db.folders=(Array.isArray(input.folders)?input.folders:[]).filter(g=>safeId(g.id)&&text(g.name)).slice(0,LIMITS.groups).map(g=>({id:g.id,name:text(g.name),pinned:!!g.pinned}));
@@ -45,7 +45,7 @@ function createModel(storage, {now=Date.now, makeId=()=>Date.now().toString(36)+
       // Keep the old metadata untouched as a migration recovery point.
       db.prefs.plus=true;
     }
-    db.prefs.columns=[3,4,5,6].includes(db.prefs.columns)?db.prefs.columns:4;
+    db.prefs.columns=[3,4,5,6].includes(db.prefs.columns)?db.prefs.columns:4;db.prefs.plusTarget=['quick','google-photos'].includes(db.prefs.plusTarget)?db.prefs.plusTarget:'quick';
     db.prefs.instant=db.prefs.instant!==false;db.prefs.plus=db.prefs.plus!==false;
     persist();
   }
@@ -131,7 +131,7 @@ function createModel(storage, {now=Date.now, makeId=()=>Date.now().toString(36)+
     for(const g of (input.batches||[]).slice(0,LIMITS.groups)){if(!safeId(g.id)||!text(g.name))continue;const ids=[...new Set((g.ids||[]).map(id=>map[id]).filter(Boolean))].slice(0,LIMITS.batch);let existing=db.batches.find(x=>x.id===g.id&&x.name===g.name);if(!existing){existing={id:db.batches.some(x=>x.id===g.id)?makeId():g.id,name:text(g.name),ids,pinned:!!g.pinned};db.batches.push(existing);}batches[g.id]=existing.id;}
     for(const [chat,v] of Object.entries(input.chats||{}).slice(-LIMITS.chats)){if(!/^\d{1,25}$/.test(chat)||db.chats[chat])continue;db.chats[chat]={...cleanView(v),folder:folders[v.folder]||'',batch:batches[v.batch]||'',lastBatch:batches[v.lastBatch]||'',anchor:map[v.anchor]||'',touched:now()};}
     for(const [chat,records] of Object.entries(input.sent||{}).slice(-LIMITS.chats)){if(!/^\d{1,25}$/.test(chat))continue;db.sent[chat]||={};for(const [key,v] of Object.entries(cleanSent(records))){const mapped=map[key]||key;if(!db.sent[chat][mapped]||v.at>db.sent[chat][mapped].at)db.sent[chat][mapped]=v;}}
-    if(input.prefs){db.prefs.columns=[3,4,5,6].includes(input.prefs.columns)?input.prefs.columns:db.prefs.columns;db.prefs.instant=input.prefs.instant!==false;db.prefs.plus=input.prefs.plus!==false;}
+    if(input.prefs){db.prefs.columns=[3,4,5,6].includes(input.prefs.columns)?input.prefs.columns:db.prefs.columns;db.prefs.instant=input.prefs.instant!==false;db.prefs.plus=input.prefs.plus!==false;db.prefs.plusTarget=['quick','google-photos'].includes(input.prefs.plusTarget)?input.prefs.plusTarget:'quick';}
     session={map,parts:[],total,external:(Array.isArray(input.externalAssets)?input.externalAssets:[]).filter(a=>safeId(a.id)&&validHash(a.hash)&&Number.isInteger(a.part)&&a.part>0&&a.part<=input.items.length).map(a=>({id:map[a.id],hash:a.hash,part:a.part})).filter(a=>a.id)};db.restores[archiveId]=session;const keys=Object.keys(db.restores);if(keys.length>10)delete db.restores[keys[0]];undo=[];persist();return clone(session);
   }
   function completeRelink(id,hash) {for(const session of Object.values(db.restores)){for(const asset of session.external||[]){if(asset.id===id&&asset.hash===hash&&!session.parts.includes(asset.part))session.parts.push(asset.part);}}persist();}
@@ -312,13 +312,34 @@ function createPlatform(vendetta, model) {
     for(const [name,count] of Object.entries(expected)){if(message.attachments.filter(a=>a.filename===name||a.filename==='SPOILER_'+name).length<count)return;}
     model.recordSent(pending.channelId,pending.ids,message.id,Date.parse(message.timestamp)||Date.now());pendingNonces.delete(String(message.nonce));
   }
+  async function pickAndAttach(channelId) {
+    if(busy)throw Error('Another media operation is running.');
+    if(!active||!vendetta.plugin.storage.enabled)throw Error('Enable the plugin first.');
+    if(!channelId||currentChannel()!==channelId)throw Error('Open the chat where you want to attach media.');
+    busy=true;const token=epoch;
+    try {
+      const response=await pickMedia();
+      if(response.didCancel||!active||token!==epoch)return {cancelled:true,attached:0};
+      if(response.errorCode||!Array.isArray(response.assets))throw Error('Android did not return usable media.');
+      if(currentChannel()!==channelId)throw Error('The active chat changed. Open the picker again from the intended chat.');
+      const ids=[];
+      for(const [index,asset] of response.assets.slice(0,100).entries()){
+        const item=normalizeAsset(asset,index);if(!item)continue;
+        const result=model.add(item,{});if(result?.item?.id)ids.push(result.item.id);
+      }
+      if(!ids.length)throw Error('No usable media was selected.');
+      busy=false;
+      await attach(ids,channelId);
+      return {cancelled:false,attached:ids.length};
+    } finally {if(token===epoch)busy=false;}
+  }
   function installIntegrations() {
     if(!caps.plus){const api=moduleFor('showMediaKeyboardActionSheet');const draft=find('DraftType')?.DraftType;const chatDraft=draft?.ChannelMessage??0;
       if(api){try{cleanups.push(vendetta.patcher.instead('showMediaKeyboardActionSheet',api,(args,original)=>{
         const options=args[0],channelId=options?.channel?.id;
         if(options&&channelId===currentChannel()&&options.draftType===chatDraft){menus.set(channelId,()=>original(...args));if(menus.size>20)menus.delete(menus.keys().next().value);
           if(menuBypass){menuBypass=false;return original(...args);}
-          if(active&&vendetta.plugin.storage.enabled&&model.preferences().plus&&canOpen()){try{open(channelId);return;}catch(_){}}
+          if(active&&vendetta.plugin.storage.enabled&&model.preferences().plus){try{if(model.preferences().plusTarget==='google-photos'){pickAndAttach(channelId).catch(error=>safe(()=>vendetta.ui.toasts.showToast(error.message||'Photo picker failed.')));return;}if(canOpen()){open(channelId);return;}}catch(_){}}
         }return original(...args);
       }));caps.plus=true;}catch(_){}}
     }
@@ -399,7 +420,7 @@ function createPlatform(vendetta, model) {
   }
   function stop(){active=false;epoch++;busy=false;clearInterval(retryTimer);retryTimer=null;for(const cancel of pendingPicks)cancel();pendingPicks.clear();closeUI();while(cleanups.length)safe(cleanups.pop());pendingItems.clear();pendingNonces.clear();menus.clear();Object.keys(caps).forEach(k=>caps[k]=false);}
   function capabilities(){const fm=files();caps.documents=!!fm;caps.share=typeof native('NativeShareManagerModule','RTNShareManager','DCDShareManager')?.share==='function';return {...caps};}
-  return {start,stop,currentChannel,attach,importMedia,repair,checkFiles,auditHashes,emptyTrash,exportBackup,restorePart,restoreDocuments,shareFile,discard,capabilities,
+  return {start,stop,currentChannel,attach,importMedia,pickAndAttach,repair,checkFiles,auditHashes,emptyTrash,exportBackup,restorePart,restoreDocuments,shareFile,discard,capabilities,
     lastBackup:()=>{const list=vendetta.plugin.storage.preparedBackups;return Array.isArray(list)?list[list.length-1]||null:null;},
     removeBackup:async archive=>{let cleared=0,failed=0;for(const p of archive.parts){if(p.raw||await discard(p.path))cleared++;else failed++;}if(!failed)vendetta.plugin.storage.preparedBackups=(vendetta.plugin.storage.preparedBackups||[]).filter(a=>a.archiveId!==archive.archiveId);return {cleared,failed};},
     setUI:(fn,can,close)=>{open=fn;canOpen=can;closeUI=close;},active:()=>active,installIntegrations,
@@ -545,7 +566,9 @@ function createUI(vendetta,model,platform) {
     title('BetterMediaPicker · Quick Media '+RELEASE),hint('Folders, tags, batches, videos, duplicate checks, per-chat browsing, and backup tools. Select or attach media, then review and press Send yourself.'),
     row(button(vendetta.plugin.storage.enabled?'Enabled':'Disabled',()=>{vendetta.plugin.storage.enabled=!vendetta.plugin.storage.enabled;update(n=>n+1);},vendetta.plugin.storage.enabled),button('Open Quick Media',()=>{try{open(platform.currentChannel());}catch(error){setNotice(error.message);}},true)),
     title('Chat shortcuts'),button(prefs.plus?'Open Quick Media from +: On':'Open Quick Media from +: Off',()=>model.setPreferences({plus:!prefs.plus}),prefs.plus),
-    hint('The + shortcut only replaces the channel-message media menu when its exact interface is found. Other command/modal attachment menus keep their original behavior.'),
+    row(button('Quick Media',()=>model.setPreferences({plusTarget:'quick'}),prefs.plusTarget!=='google-photos'),button('Google Photos picker',()=>model.setPreferences({plusTarget:'google-photos'}),prefs.plusTarget==='google-photos')),
+    hint(prefs.plusTarget==='google-photos'?'When + is pressed, open Android’s photo picker directly and attach the selected items to the composer. Google Photos cloud photos appear here when Google Photos is enabled as the Android cloud media provider.':'When + is pressed, open the BetterMediaPicker collection. The Google Photos option launches Android’s photo picker directly instead.'),
+    hint('The + shortcut only replaces the channel-message media menu when its exact interface is found. Other command/modal attachment menus keep their normal behavior.'),
     row(button('Normal Discord menu on next +',()=>{platform.bypassNext();setNotice('Press + in a chat to open its normal menu once.');}),button('Retry client integrations',()=>{platform.installIntegrations();update(n=>n+1);})),
     title('Client integration status'),hint('Files shortcut: '+(caps.files?'hook installed':'unavailable')+'\n+ menu shortcut: '+(caps.plus?'hook installed; phone verification needed':'not found; Files or /quickphotos still available')+'\nConfirmed-send tracking: '+(caps.tracking?'hooks installed; only matched confirmed sends count':'unavailable; no sent badges inferred')+'\nPrivate file interface: '+(caps.documents?'found':'unavailable; linked imports only')+'\nNative backup sharing: '+(caps.share?'found; phone verification needed':'not found; export may be unavailable')),
     hint('Send tracking starts with this version and only covers identifiable Quick Media uploads. It does not scan old messages or label untracked media as never sent.'),
