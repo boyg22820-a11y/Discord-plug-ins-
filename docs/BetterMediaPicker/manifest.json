@@ -1,6 +1,6 @@
 {
   "name": "BetterMediaPicker Prototype",
-  "description": "Quick Media: folders, tags, ordered batches, photos/videos, per-chat browsing, bulk Undo, content hashes, storage/repair and portable backups. Discord integrations are capability-checked.",
+  "description": "Quick Media: folders, tags, ordered batches, photos/videos, per-chat browsing, direct Android photo picker launch from Discord +, content hashes, storage/repair and portable backups. Discord integrations are capability-checked.",
   "authors": [
     {
       "name": "ChatGPT prototype",
@@ -11,6 +11,6 @@
   "vendetta": {
     "icon": "ic_image"
   },
-  "version": "0.3.0",
-  "hash": "40d78988fdb364956181f1e763f263e0d8d8fbac475853c9c379cce3c107c8e4"
+  "version": "0.4.0",
+  "hash": "afb72a5a6dabc6e62737da9cfa4721a4d8683584af4dcd52f6dd920344701058"
 }
